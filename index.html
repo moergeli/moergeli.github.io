@@ -7,7 +7,10 @@
 <meta name="description" content="Philippe Moergeli, Zürich. Kontakt: hello@moergeli.dk">
 <meta name="theme-color" content="#4a0d14">
 <link rel="canonical" href="https://moergeli.dk/">
+<link rel="preload" href="/fonts/mulish-latin-200-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+  @font-face { font-family: Mulish; font-weight: 200; font-display: swap; src: url("/fonts/mulish-latin-200-normal.woff2") format("woff2"); }
+  @font-face { font-family: Mulish; font-weight: 300; font-display: swap; src: url("/fonts/mulish-latin-300-normal.woff2") format("woff2"); }
   :root { color-scheme: dark; --bg: #4a0d14; --text: #fbeeea; --muted: #e0b9b4; --accent: #ffc9b8; }
   * { box-sizing: border-box; }
   body {
@@ -15,9 +18,10 @@
     display: flex; flex-direction: column; justify-content: flex-end;
     padding: clamp(1.5rem, 6vw, 5rem);
     background: var(--bg); color: var(--text);
-    font-family: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+    font-weight: 300;
+    font-family: Mulish, "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
   }
-  h1 { margin: 0 0 1.25rem; font-size: clamp(2.75rem, 11vw, 8rem); font-weight: 600; line-height: .98; letter-spacing: -.035em; }
+  h1 { margin: 0 0 1.25rem; font-size: clamp(2.75rem, 11vw, 8rem); font-weight: 200; line-height: 1; letter-spacing: -.03em; }
   p { margin: 0; font-size: clamp(1.1rem, 2.2vw, 1.4rem); line-height: 1.6; color: var(--muted); }
   a { color: var(--accent); text-underline-offset: .25em; text-decoration-thickness: 1px; }
   a:hover { text-decoration-thickness: 2px; }
