@@ -5,34 +5,223 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Philippe Moergeli</title>
 <meta name="description" content="Philippe Moergeli, Zürich. Kontakt: hello@moergeli.dk">
-<meta name="theme-color" content="#4a0d14">
+<meta name="theme-color" content="#2a060b">
 <link rel="canonical" href="https://moergeli.dk/">
-<link rel="preload" href="/fonts/mulish-latin-200-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  @font-face { font-family: Mulish; font-weight: 200; font-display: swap; src: url("/fonts/mulish-latin-200-normal.woff2") format("woff2"); }
-  @font-face { font-family: Mulish; font-weight: 300; font-display: swap; src: url("/fonts/mulish-latin-300-normal.woff2") format("woff2"); }
-  :root { color-scheme: dark; --bg: #4a0d14; --text: #fbeeea; --muted: #e0b9b4; --accent: #ffc9b8; }
+  :root { color-scheme: dark; --text: #fff3ef; --muted: #f3d3cc; }
   * { box-sizing: border-box; }
+  html { background: #2a060b; }
   body {
     margin: 0; min-height: 100vh; min-height: 100svh;
     display: flex; flex-direction: column; justify-content: flex-end;
     padding: clamp(1.5rem, 6vw, 5rem);
-    background: var(--bg); color: var(--text);
-    font-weight: 300;
-    font-family: Mulish, "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at 75% 25%, #7d1518, #2a060b 65%) fixed;
+    color: var(--text); touch-action: pinch-zoom;
+    font-family: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
   }
-  h1 { margin: 0 0 1.25rem; font-size: clamp(2.75rem, 11vw, 8rem); font-weight: 200; line-height: 1; letter-spacing: -.03em; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  main { position: relative; }
+  h1 { margin: 0 0 1.25rem; font-size: clamp(2.75rem, 11vw, 8rem); font-weight: 600; line-height: .98; letter-spacing: -.035em; }
   p { margin: 0; font-size: clamp(1.1rem, 2.2vw, 1.4rem); line-height: 1.6; color: var(--muted); }
-  a { color: var(--accent); text-underline-offset: .25em; text-decoration-thickness: 1px; }
+  a { color: var(--text); text-underline-offset: .25em; text-decoration-thickness: 1px; }
   a:hover { text-decoration-thickness: 2px; }
-  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  a:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
 </style>
 </head>
 <body>
+<canvas id="glut" aria-hidden="true"></canvas>
 <main>
   <h1>Philippe<br>Moergeli</h1>
   <p>Zürich</p>
   <p><a href="mailto:hello@moergeli.dk">hello@moergeli.dk</a></p>
 </main>
+<script>
+(() => {
+  const canvas = document.getElementById("glut");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const gl = !calm && canvas.getContext("webgl2", { alpha: false, antialias: false });
+  const floatOk = gl && (gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+  // Ohne WebGL oder bei reduzierter Bewegung bleibt der ruhige Farbverlauf stehen.
+  if (!floatOk) { canvas.remove(); return; }
+
+  const VERTEX = `#version 300 es
+    out vec2 uv;
+    void main() {
+      uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+      gl_Position = vec4(uv * 2. - 1., 0., 1.);
+    }`;
+  const HEAD = `#version 300 es
+    precision highp float;
+    in vec2 uv; out vec4 o;
+    uniform sampler2D a, b;
+    uniform vec2 px, point, force;
+    uniform float dt, aspect, fade, radius;
+  `;
+  const SHADERS = {
+    advect: `void main() {
+      vec2 v = texture(b, uv).xy;
+      o = texture(a, uv - dt * v * vec2(1. / aspect, 1.)) * exp(-fade * dt);
+    }`,
+    splat: `uniform float amount;
+    void main() {
+      vec2 d = (uv - point) * vec2(aspect, 1.);
+      o = texture(a, uv) + vec4(force, amount, 0.) * exp(-dot(d, d) / radius);
+    }`,
+    swirl: `float curl(vec2 p) {
+      return texture(a, p + vec2(px.x, 0.)).y - texture(a, p - vec2(px.x, 0.)).y
+           - texture(a, p + vec2(0., px.y)).x + texture(a, p - vec2(0., px.y)).x;
+    }
+    void main() {
+      vec2 g = vec2(abs(curl(uv + vec2(px.x, 0.))) - abs(curl(uv - vec2(px.x, 0.))),
+                    abs(curl(uv + vec2(0., px.y))) - abs(curl(uv - vec2(0., px.y))));
+      g /= length(g) + 1e-4;
+      o = vec4(clamp(texture(a, uv).xy + vec2(g.y, -g.x) * curl(uv) * 6. * dt, -3., 3.), 0., 0.);
+    }`,
+    diverge: `void main() {
+      o = vec4(.5 * (texture(a, uv + vec2(px.x, 0.)).x - texture(a, uv - vec2(px.x, 0.)).x
+                   + texture(a, uv + vec2(0., px.y)).y - texture(a, uv - vec2(0., px.y)).y));
+    }`,
+    pressure: `void main() {
+      o = vec4(.25 * (texture(a, uv + vec2(px.x, 0.)).x + texture(a, uv - vec2(px.x, 0.)).x
+                    + texture(a, uv + vec2(0., px.y)).x + texture(a, uv - vec2(0., px.y)).x
+                    - texture(b, uv).x));
+    }`,
+    project: `void main() {
+      vec2 g = .5 * vec2(texture(b, uv + vec2(px.x, 0.)).x - texture(b, uv - vec2(px.x, 0.)).x,
+                         texture(b, uv + vec2(0., px.y)).x - texture(b, uv - vec2(0., px.y)).x);
+      o = vec4(texture(a, uv).xy - g, 0., 0.);
+    }`,
+    show: `void main() {
+      float d = 1. - exp(-1.3 * max(texture(a, uv).z, 0.));
+      vec3 c = mix(vec3(.13, .018, .032), vec3(.46, .035, .06), smoothstep(0., .5, d));
+      c = mix(c, vec3(.76, .14, .06), smoothstep(.45, 1., d));
+      c *= mix(.62, 1., smoothstep(.1, .8, length(uv * vec2(.8, 1.))));
+      float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+      o = vec4(c + (grain - .5) / 160., 1.);
+    }`
+  };
+
+  const compile = (type, source) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, source);
+    gl.compileShader(s);
+    return s;
+  };
+  const programs = {};
+  for (const name in SHADERS) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, VERTEX));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, HEAD + SHADERS[name]));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { canvas.remove(); return; }
+    const u = {};
+    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+      const n = gl.getActiveUniform(p, i).name;
+      u[n] = gl.getUniformLocation(p, n);
+    }
+    programs[name] = { p, u };
+  }
+  gl.bindVertexArray(gl.createVertexArray());
+
+  const target = (w, h) => {
+    const tex = gl.createTexture(), fbo = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    for (const k of ["MIN_FILTER", "MAG_FILTER"]) gl.texParameteri(gl.TEXTURE_2D, gl["TEXTURE_" + k], gl.LINEAR);
+    for (const k of ["WRAP_S", "WRAP_T"]) gl.texParameteri(gl.TEXTURE_2D, gl["TEXTURE_" + k], gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { tex, fbo, w, h };
+  };
+  const pair = (w, h) => ({ now: target(w, h), next: target(w, h) });
+  const swap = t => { [t.now, t.next] = [t.next, t.now]; };
+  const drop = t => { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); };
+
+  let flow, press, dye, div, aspect = 1, lastW = 0, lastH = 0;
+
+  const run = (name, out, a, b, values = {}) => {
+    const { p, u } = programs[name];
+    gl.useProgram(p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out ? out.fbo : null);
+    gl.viewport(0, 0, out ? out.w : canvas.width, out ? out.h : canvas.height);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, a.tex); gl.uniform1i(u.a, 0);
+    if (b) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, b.tex); gl.uniform1i(u.b, 1); }
+    if (u.px) gl.uniform2f(u.px, 1 / a.w, 1 / a.h);
+    if (u.aspect) gl.uniform1f(u.aspect, aspect);
+    for (const k in values) {
+      if (Array.isArray(values[k])) gl.uniform2f(u[k], ...values[k]); else gl.uniform1f(u[k], values[k]);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+
+  const resize = () => {
+    const w = innerWidth, h = innerHeight;
+    canvas.width = w; canvas.height = h;
+    aspect = w / h;
+    // Die Adressleiste am Handy ändert nur die Höhe leicht, dann läuft die Strömung weiter.
+    if (w === lastW && Math.abs(h - lastH) < 160) return;
+    lastW = w; lastH = h;
+    if (flow) [flow.now, flow.next, press.now, press.next, dye.now, dye.next, div].forEach(drop);
+    const size = s => aspect > 1 ? [Math.round(s * aspect), s] : [s, Math.round(s / aspect)];
+    flow = pair(...size(144)); press = pair(...size(144)); div = target(...size(144)); dye = pair(...size(400));
+  };
+
+  const push = (point, force, amount, radius) => {
+    run("splat", flow.next, flow.now, null, { point, force, amount: 0, radius }); swap(flow);
+    run("splat", dye.next, dye.now, null, { point, force: [0, 0], amount, radius }); swap(dye);
+  };
+
+  const pointers = new Map(), strokes = [];
+  addEventListener("pointermove", e => {
+    const x = e.clientX / innerWidth, y = 1 - e.clientY / innerHeight;
+    const old = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, [x, y]);
+    if (old && strokes.length < 12) strokes.push([[x, y], [(x - old[0]) * aspect, y - old[1]]]);
+  });
+  addEventListener("pointerdown", e => {
+    const point = [e.clientX / innerWidth, 1 - e.clientY / innerHeight];
+    pointers.set(e.pointerId, point);
+    strokes.push([point, [0, .02]]);
+  });
+  for (const type of ["pointerup", "pointercancel"]) {
+    addEventListener(type, e => { if (e.pointerType !== "mouse") pointers.delete(e.pointerId); });
+  }
+
+  const step = (dt, t) => {
+    // Zwei langsame Quellen halten die Glut auch ohne Maus in Bewegung.
+    for (let i = 0; i < 2; i++) {
+      const s = t * (.23 + i * .08) + i * 2.6;
+      const point = [.6 + .3 * Math.sin(s), .58 + .3 * Math.cos(s * 1.37)];
+      push(point, [Math.cos(s * 2.1) * 1.6 * dt, Math.sin(s * 1.7) * 1.6 * dt], 1.5 * dt, .009);
+    }
+    for (const [point, [dx, dy]] of strokes.splice(0)) {
+      push(point, [dx * 9, dy * 9], Math.min(.06 + Math.hypot(dx, dy) * 5, .4), .0035);
+    }
+    run("swirl", flow.next, flow.now, null, { dt }); swap(flow);
+    run("diverge", div, flow.now);
+    for (let i = 0; i < 18; i++) { run("pressure", press.next, press.now, div); swap(press); }
+    run("project", flow.next, flow.now, press.now); swap(flow);
+    run("advect", flow.next, flow.now, flow.now, { dt, fade: .35 }); swap(flow);
+    run("advect", dye.next, dye.now, flow.now, { dt, fade: .22 }); swap(dye);
+  };
+
+  canvas.addEventListener("webglcontextlost", () => canvas.remove());
+  addEventListener("resize", resize);
+  resize();
+  let time = 0, last = performance.now();
+  for (let i = 0; i < 150; i++) step(1 / 30, time += 1 / 30);
+  const frame = now => {
+    if (!canvas.isConnected) return;
+    const dt = Math.min((now - last) / 1000, 1 / 30);
+    last = now;
+    if (dt > 0) step(dt, time += dt);
+    run("show", null, dye.now);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+})();
+</script>
 </body>
 </html>
